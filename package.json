@@ -2,7 +2,7 @@
   "name": "cuttlehawk-context-engine",
   "displayName": "Cuttlehawk — Local AI Context & AST Engine",
   "description": "Local RAG middleman, state manager, and token optimization engine for AI coding agents.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "icon": "icon.png",
   "publisher": "RudreshGaonkar",
   "license": "MIT",
