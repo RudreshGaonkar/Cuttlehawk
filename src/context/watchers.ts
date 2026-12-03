@@ -56,7 +56,7 @@ export function isLoopInducingOrInternalPath(filePath: string): boolean {
  * Anti-Loop File Watcher
  *
  * Implements strict guard clauses to prevent self-triggering loops from internal
- * files (.antigravityMem, .recall_scratchpad.md, .cuttlehawk_context_feed.md) and applies
+ * files (the memory directory and legacy root files) and applies
  * a strict 1200ms debounce across document saves to prevent CPU spikes.
  */
 export function setupAntiLoopFileWatcher(

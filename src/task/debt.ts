@@ -38,7 +38,7 @@ export interface TechDebtScanResult {
 /**
  * Tech Debt Ledger (Lean Engine)
  * Scans workspace files for comments prefixed with `// cuttlehawk-debt:`, `// remem-debt:`, or `// TODO:`
- * and appends/updates a structured summary table into `.recall_scratchpad.md`.
+ * and appends/updates a structured summary table into `.antigravityMem/recall_scratchpad.md`.
  */
 export class TechDebtLedger {
   private workspaceRoot: string;
@@ -216,34 +216,27 @@ export class TechDebtLedger {
   }
 
   /**
-   * Appends or replaces the tech debt ledger section in .recall_scratchpad.md.
+   * Appends or replaces the tech debt ledger section in .antigravityMem/recall_scratchpad.md.
    */
   public async updateScratchpadWithDebt(scanResult: TechDebtScanResult): Promise<void> {
     try {
-      const currentContent = this.scratchpad.getPlan();
-      const debtBlock = scanResult.markdownTable;
-
-      let updatedContent = '';
-      let startIndex = currentContent.indexOf(TECH_DEBT_MARKER_START);
-      let endIndex = currentContent.indexOf(TECH_DEBT_MARKER_END);
-      let endLen = TECH_DEBT_MARKER_END.length;
-      if (startIndex < 0 && currentContent.indexOf(LEGACY_TECH_DEBT_MARKER_START) >= 0) {
-        startIndex = currentContent.indexOf(LEGACY_TECH_DEBT_MARKER_START);
-        endIndex = currentContent.indexOf(LEGACY_TECH_DEBT_MARKER_END);
-        endLen = LEGACY_TECH_DEBT_MARKER_END.length;
-      }
-      if (startIndex >= 0 && endIndex >= 0) {
-        updatedContent =
-          currentContent.substring(0, startIndex) +
-          debtBlock +
-          currentContent.substring(endIndex + endLen);
-      } else {
-        updatedContent = currentContent.trim() + '\n\n' + debtBlock + '\n';
-      }
-
-      await this.scratchpad.updatePlan(updatedContent);
+      await this.scratchpad.editPlan((currentContent) => {
+        const debtBlock = scanResult.markdownTable;
+        let startIndex = currentContent.indexOf(TECH_DEBT_MARKER_START);
+        let endIndex = currentContent.indexOf(TECH_DEBT_MARKER_END);
+        let endLen = TECH_DEBT_MARKER_END.length;
+        if (startIndex < 0 && currentContent.indexOf(LEGACY_TECH_DEBT_MARKER_START) >= 0) {
+          startIndex = currentContent.indexOf(LEGACY_TECH_DEBT_MARKER_START);
+          endIndex = currentContent.indexOf(LEGACY_TECH_DEBT_MARKER_END);
+          endLen = LEGACY_TECH_DEBT_MARKER_END.length;
+        }
+        if (startIndex >= 0 && endIndex >= startIndex) {
+          return currentContent.slice(0, startIndex) + debtBlock + currentContent.slice(endIndex + endLen);
+        }
+        return currentContent.trim() + '\n\n' + debtBlock + '\n';
+      });
       this.outputChannel?.appendLine(
-        `[Cuttlehawk Tech Debt] Appended/updated Tech Debt Ledger in .recall_scratchpad.md (${scanResult.totalItems} items).`
+        `[Cuttlehawk Tech Debt] Appended/updated Tech Debt Ledger in .antigravityMem/recall_scratchpad.md (${scanResult.totalItems} items).`
       );
     } catch (err) {
       this.outputChannel?.appendLine(`[Cuttlehawk Tech Debt] Failed to update scratchpad: ${err}`);
@@ -251,7 +244,7 @@ export class TechDebtLedger {
   }
 
   /**
-   * Executes a complete scan and writes the debt ledger into .recall_scratchpad.md.
+   * Executes a complete scan and writes the debt ledger into .antigravityMem/recall_scratchpad.md.
    */
   public async collectAndRecordDebt(): Promise<TechDebtScanResult> {
     const result = await this.scanWorkspace();

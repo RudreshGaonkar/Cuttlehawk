@@ -2,15 +2,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { DatabaseManager } from '../database/index.js';
 import { ASTAnalyzer } from '../ast/analyzer.js';
-import { publishAtomic, isWorkspacePath, withAsyncFileLock } from '../core/files.js';
-import { shouldIgnorePath, CONFIG } from '../config.js';
+import { publishAtomic, fileVersion, isWorkspacePath, withAsyncFileLock } from '../core/files.js';
+import { shouldIgnorePath, CONFIG, getContextFeedPath } from '../config.js';
 
 /**
  * Persistent Knowledge Graph Engine
  *
  * Extracts dependency and symbol mapping from the isolated SQLite ledger (cuttlehawk_ledger.sqlite)
  * and AST analyzer, compressing it into a token-efficient architecture map persisted at
- * `.cuttlehawk_context_feed.md` in the workspace root.
+ * `.antigravityMem/cuttlehawk_context_feed.md` in the memory directory.
  *
  * Updates silently in the background on file saves without blocking the IDE or triggering
  * file-watcher infinite loops.
@@ -123,7 +123,7 @@ export class KnowledgeGraphEngine {
       totalEdges += node.imports.size;
     }
 
-    lines.push('# 🗺️ CUTTLEHAWK PERSISTENT KNOWLEDGE GRAPH (`.cuttlehawk_context_feed.md`)');
+    lines.push('# 🗺️ CUTTLEHAWK PERSISTENT KNOWLEDGE GRAPH (`.antigravityMem/cuttlehawk_context_feed.md`)');
     lines.push(`> Project: \`${projectName}\` | Synced: ${timestamp} | Nodes: ${totalNodes} | Edges: ${totalEdges}`);
     lines.push('');
     lines.push('## 📦 MODULE TOPOLOGY & EXPORTED SYMBOLS');
@@ -169,10 +169,11 @@ export class KnowledgeGraphEngine {
   }
 
   /**
-   * Updates `.cuttlehawk_context_feed.md` silently in the background.
+   * Updates `.antigravityMem/cuttlehawk_context_feed.md` silently in the background.
    */
   public async updateContextFeedSilently(signal?: AbortSignal): Promise<string> {
-    const feedPath = path.join(this.workspaceRoot, CONFIG.CONTEXT_FEED_FILE_NAME);
+    const feedPath = getContextFeedPath(this.workspaceRoot);
+    if (!isWorkspacePath(this.workspaceRoot, feedPath)) throw new Error('Unsafe context feed path');
     return withAsyncFileLock(feedPath, async (assertOwner) => {
       if (!isWorkspacePath(this.workspaceRoot, feedPath)) throw new Error('Unsafe context feed path');
       const content = await this.generateCompressedArchitectureMap();
@@ -188,17 +189,18 @@ export class KnowledgeGraphEngine {
    * Reads or generates the current context feed content.
    */
   public async getOrGenerateContextFeed(persistIfMissing = true): Promise<string> {
-    const feedPath = path.join(this.workspaceRoot, CONFIG.CONTEXT_FEED_FILE_NAME);
-    const legacyFeedPath = path.join(this.workspaceRoot, CONFIG.LEGACY_CONTEXT_FEED_FILE_NAME);
-    if (!isWorkspacePath(this.workspaceRoot, feedPath)) throw new Error('Unsafe context feed path');
-    try {
-      if (fs.existsSync(feedPath)) {
-        return await fs.promises.readFile(feedPath, 'utf8');
-      } else if (fs.existsSync(legacyFeedPath) && isWorkspacePath(this.workspaceRoot, legacyFeedPath)) {
-        return await fs.promises.readFile(legacyFeedPath, 'utf8');
+    const feedPath = getContextFeedPath(this.workspaceRoot);
+    for (const file of [feedPath, path.join(this.workspaceRoot, CONFIG.ROOT_CONTEXT_FEED_FILE_NAME),
+      path.join(this.workspaceRoot, CONFIG.LEGACY_CONTEXT_FEED_FILE_NAME)]) {
+      if (!isWorkspacePath(this.workspaceRoot, file)) throw new Error('Unsafe context feed path');
+      if (!fileVersion(file)) continue;
+      try {
+        const content = await fs.promises.readFile(file, 'utf8');
+        if (content.trim()) return content;
+        if (file === feedPath) break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
-    } catch {
-      // Fall through to generation
     }
     return persistIfMissing ? this.updateContextFeedSilently() : this.generateCompressedArchitectureMap();
   }

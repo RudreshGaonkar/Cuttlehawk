@@ -4,10 +4,12 @@ import { SecretShield } from './core/ignore.js';
 export const CONFIG = {
   // Folder & File Names
   MEM_DIR_NAME: '.antigravityMem',
-  SCRATCHPAD_FILE_NAME: '.recall_scratchpad.md',
+  SCRATCHPAD_FILE_NAME: 'recall_scratchpad.md',
+  LEGACY_SCRATCHPAD_FILE_NAME: '.recall_scratchpad.md',
   DB_FILE_NAME: 'cuttlehawk_ledger.sqlite',
   LEGACY_DB_FILE_NAME: 'remem_ledger.sqlite',
-  CONTEXT_FEED_FILE_NAME: '.cuttlehawk_context_feed.md',
+  CONTEXT_FEED_FILE_NAME: 'cuttlehawk_context_feed.md',
+  ROOT_CONTEXT_FEED_FILE_NAME: '.cuttlehawk_context_feed.md',
   LEGACY_CONTEXT_FEED_FILE_NAME: '.remem_context_feed.md',
   VECTOR_INDEX_FILE_NAME: 'orama_index.json',
   OUTPUT_CHANNEL_NAME: 'Cuttlehawk Engine',
@@ -45,10 +47,14 @@ export function getDbFilePath(workspaceRoot: string): string {
 }
 
 /**
- * Returns the path to the active scratchpad markdown file in the workspace root.
+ * Returns the path to the active scratchpad markdown file in the memory directory.
  */
 export function getScratchpadPath(workspaceRoot: string): string {
-  return path.join(workspaceRoot, CONFIG.SCRATCHPAD_FILE_NAME);
+  return path.join(getMemoryDirPath(workspaceRoot), CONFIG.SCRATCHPAD_FILE_NAME);
+}
+
+export function getContextFeedPath(workspaceRoot: string): string {
+  return path.join(getMemoryDirPath(workspaceRoot), CONFIG.CONTEXT_FEED_FILE_NAME);
 }
 
 /**

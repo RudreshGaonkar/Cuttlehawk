@@ -248,12 +248,21 @@ export async function readWorkspaceText(file: string): Promise<string | undefine
   }
 }
 
-export async function publishAtomic(file: string, content: string | Buffer, assertOwner: () => Promise<void>, mode = 0o600): Promise<void> {
+export async function publishAtomic(file: string, content: string | Buffer, assertOwner: () => Promise<void>, mode = 0o600, preserveMtime?: number): Promise<void> {
   const temporary = file + '.' + randomUUID() + '.tmp';
   try {
     await fs.promises.writeFile(temporary, content, { flag: 'wx', mode });
+    if (preserveMtime !== undefined) {
+      await fs.promises.utimes(temporary, preserveMtime, preserveMtime);
+      const handle = await fs.promises.open(temporary, 'r+');
+      try { await handle.sync(); } finally { await handle.close(); }
+    }
     await assertOwner();
     await fs.promises.rename(temporary, file);
+    if (preserveMtime !== undefined && process.platform !== 'win32') {
+      const directory = await fs.promises.open(path.dirname(file), 'r');
+      try { await directory.sync(); } finally { await directory.close(); }
+    }
   } finally {
     await fs.promises.rm(temporary, { force: true });
   }

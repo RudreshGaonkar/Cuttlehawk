@@ -7,7 +7,7 @@ description: Use Cuttlehawk to resume workspace work, retrieve indexed code and 
 Run this command from the workspace root to install the runtime from GitHub and register the skill and MCP server:
 `npm install -g git+https://github.com/RudreshGaonkar/Cuttlehawk.git && cuttlehawk-mcp install`
 
-Read `.cuttlehawk_context_feed.md` and `.recall_scratchpad.md` to orient yourself and recover the active plan. Call `cuttlehawk_get_context` with the relevant workspace-relative file to retrieve the compact map, code excerpts, session state, and past failures. If MCP is unavailable, use the two workspace files and verify details against source.
+Read `.antigravityMem/cuttlehawk_context_feed.md` and `.antigravityMem/recall_scratchpad.md` to orient yourself and recover the active plan. Call `cuttlehawk_get_context` with the relevant workspace-relative file to retrieve the compact map, code excerpts, session state, and past failures. If MCP is unavailable, use the two workspace files and verify details against source.
 
 Use `cuttlehawk_search` to locate symbols and `cuttlehawk_blast_radius` before changing a shared interface. Verify affected consumers, follow the workspace security rules, and check the active spec before expanding scope. Keep progress reports concise and include verification results.
 

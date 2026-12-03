@@ -103,7 +103,7 @@ export class LocalDiffAuditor {
     const blastRadiusSummaries: { file: string; dependentsCount: number; dependents: string[] }[] = [];
     const diffChunksMap = this.parseUnifiedDiff(rawDiff);
 
-    // Read project style rules from .recall_scratchpad.md
+    // Read project style rules from .antigravityMem/recall_scratchpad.md
     const styleRules = this.extractScratchpadRules();
 
     let filesAuditedCount = 0;
@@ -157,7 +157,7 @@ export class LocalDiffAuditor {
       // 2. Syntax, delimiter balance, and AST import discrepancies
       await this.checkSyntaxAndImports(relPath, fullPath, fileContent, issues);
 
-      // 3. Project style rules compliance from .recall_scratchpad.md
+      // 3. Project style rules compliance from .antigravityMem/recall_scratchpad.md
       this.checkStyleRules(relPath, fullPath, fileContent, styleRules, issues);
 
       // 4. Local AppSec danger pattern scanner (eval, innerHTML, dangerouslySetInnerHTML, JWT secrets, missing schemas)
@@ -576,7 +576,7 @@ export class LocalDiffAuditor {
   }
 
   /**
-   * Extracts style guidelines, conventions, or constraints documented in .recall_scratchpad.md.
+   * Extracts style guidelines, conventions, or constraints documented in .antigravityMem/recall_scratchpad.md.
    */
   private extractScratchpadRules(): string[] {
     const rules: string[] = [];

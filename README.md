@@ -58,7 +58,9 @@ Cuttlehawk indexes a workspace locally and shares summaries, exported symbols, m
 
 ## Sidebar and CLI integration
 
-The extension keeps `.cuttlehawk_context_feed.md` and `.recall_scratchpad.md` at the workspace root. It maintains a marked Cuttlehawk block in `AGENTS.md`, `CLAUDE.md`, and `.agents/rules/cuttlehawk.md`, plus `.antigravity/rules.md` when that legacy file exists. Existing instructions outside the block are preserved. Start a new agent session to pick up workspace instructions. Agents that load these files can follow the pointers even when they bypass the optional `@cuttlehawk` participant.
+The extension keeps `.antigravityMem/cuttlehawk_context_feed.md` and `.antigravityMem/recall_scratchpad.md` in the workspace memory directory. It maintains a marked Cuttlehawk block in `AGENTS.md`, `CLAUDE.md`, and `.agents/rules/cuttlehawk.md`, plus `.antigravity/rules.md` when that legacy file exists. Existing instructions outside the block are preserved. Start a new agent session to pick up workspace instructions. Agents that load these files can follow the pointers even when they bypass the optional `@cuttlehawk` participant.
+
+When upgrading a workspace, save and close the root scratchpad, stop the old extension host and MCP processes, then upgrade both runtimes. The first upgraded runtime copies the legacy Markdown into `.antigravityMem/` under file locks and retains the root copies for verification and rollback. The directory's own `.gitignore` ignores its contents. If an existing nested ignore file does not end with a `*` rule, startup reports the conflict and leaves the file for review. Open the canonical scratchpad and read both MCP resources before removing legacy files. Before deleting a root copy, stop writers, check that it is untracked with `git ls-files -- <root-path>`, and compare it against the migrated copy or a verified backup. Keep tracked or divergent files until you have explicitly reconciled them. A generated feed can change after startup, so retain its root copy when you cannot verify the original against a backup. On rollback, stop upgraded writers and reconcile the latest canonical scratchpad back to the legacy location before restarting the old runtimes.
 
 The sidebar instructions and assembled context carry Cuttlehawk's security and lean rules. Zero-Fluff Mode adds the output-only directive when enabled. These are prompt instructions, and adherence depends on the host and model. The diff auditor independently flags supported security and overbuild patterns and shows current spec checklist progress for verification.
 
@@ -97,7 +99,7 @@ The server provides `cuttlehawk://context-feed`, `cuttlehawk://scratchpad`, and 
 | Problem in Modern AI Coding | What Happens Without Cuttlehawk | How Cuttlehawk Solves It |
 |---|---|---|
 | **Context Window Exhaustion** | Large codebases exceed LLM context windows (8k/32k/128k), forcing truncation. | **Hierarchical Summarization:** Compresses source files into 15–30 token structural summaries with SHA-256 caching. |
-| **Wasteful AI File Scans** | AI coding agents execute slow `find`, `grep`, and `cat` commands across the workspace to orient themselves. | **Pre-Boot Knowledge Graph (`.cuttlehawk_context_feed.md`):** Topology and exports provide a starting point for focused source inspection. |
+| **Wasteful AI File Scans** | AI coding agents execute slow `find`, `grep`, and `cat` commands across the workspace to orient themselves. | **Pre-Boot Knowledge Graph (`.antigravityMem/cuttlehawk_context_feed.md`):** Topology and exports provide a starting point for focused source inspection. |
 | **Cross-Window Context Bleed** | Opening multiple projects in VS Code causes scratchpads and state to contaminate other windows. | **Strict Workspace Isolation:** Scopes SQLite, Orama, and state strictly to `workspaceFolders[0]` via `workspaceState`. |
 | **Context Amnesia & Repeated Bugs** | When a developer reverts a broken commit or branch, the AI repeats the exact same mistake. | **Git Error Ledger:** Watches `.git/HEAD` and prompts for post-mortem warnings, prepending them to future AI prompts. |
 | **Plaintext Secrets Exposure** | AI prompts ingest `.env`, `*.pem`, and `secrets.json` in plaintext. | **Secure Secrets Vault:** Encrypts sensitive files using AES-256-GCM with 100k-iteration PBKDF2 & 1-hour in-memory cache. |
@@ -127,13 +129,13 @@ The server provides `cuttlehawk://context-feed`, `cuttlehawk://scratchpad`, and 
 - **Fast AST Parsing:** Uses `web-tree-sitter` to parse import/export declarations without heavy compiler toolchains.
 - **Blast Radius Detection:** Editing `auth.ts` instantly reveals dependent modules (`middleware.ts`, `server.ts`) so the AI understands ripple effects without full-codebase grepping.
 
-### 5. Active Scratchpad (`.recall_scratchpad.md`)
+### 5. Active Scratchpad (`.antigravityMem/recall_scratchpad.md`)
 - Maintains a workspace scratchpad where AI coding agents track multi-step execution plans, checklists, and working hypotheses across turns.
 - Persisted strictly in `workspaceState` (scoped to individual workspace windows) to prevent state contamination across open projects.
 
 ### 6. Persistent Knowledge Graph & Pre-Boot Directive
 - **Topology Extraction:** Directly extracts all workspace module imports, exports, and dependents from SQLite `cuttlehawk_ledger.sqlite`.
-- **Token-Compressed Architecture Map:** Compresses the graph into `.cuttlehawk_context_feed.md` in the workspace root, containing node summaries, exported symbols, and a compact dependency adjacency matrix.
+- **Token-Compressed Architecture Map:** Compresses the graph into `.antigravityMem/cuttlehawk_context_feed.md` containing node summaries, exported symbols, and a compact dependency adjacency matrix.
 - **Silent Background Updates:** Refreshes automatically in the background on document saves without interrupting active coding.
 - **Pre-Boot Context:** The optional chat participant assembles context directly. Other agents can follow the workspace instruction pointers or request context through MCP.
 
@@ -143,7 +145,7 @@ The server provides `cuttlehawk://context-feed`, `cuttlehawk://scratchpad`, and 
 - **Enforced Execution CWD:** Mandates the active workspace root as the absolute `cwd` for all terminal executions and child process spawns.
 
 ### 8. Anti-Loop File Watcher with 1200ms Debounce
-- **Self-Trigger Protection:** Strict guard clauses instantly drop change events for internal files (`.antigravityMem`, `.recall_scratchpad.md`, `.cuttlehawk_context_feed.md`).
+- **Self-Trigger Protection:** Strict guard clauses instantly drop change events for internal files (`.antigravityMem`, `.antigravityMem/recall_scratchpad.md`, `.antigravityMem/cuttlehawk_context_feed.md`).
 - **1200ms Save Debounce:** Throttles save events per file, eliminating CPU spikes and infinite save loops while keeping memory records in continuous sync.
 
 ### 9. Async AST Execution via Worker Threads
@@ -265,7 +267,7 @@ Open the Command Palette (`Ctrl+Shift+P` on Linux/Windows, `Cmd+Shift+P` on macO
 | **Cuttlehawk: Check Context Engine Status** | `cuttlehawk.status` | Inspects workspace status, indexed summary counts, error notes, and vault lock state. |
 | **Cuttlehawk: Toggle Engine / Manual Sync** | `cuttlehawk.toggleSync` | Pauses/resumes file-save auto-summarization or triggers a manual sync sweep for remote Git changes. |
 | **Cuttlehawk: Generate Token-Optimized AI Context** | `cuttlehawk.getContext` | Assembles file summary, blast radius, error ledger, and scratchpad into a compact ~250-token payload and copies to clipboard. |
-| **Cuttlehawk: Open Active Scratchpad** | `cuttlehawk.showScratchpad` | Opens `.recall_scratchpad.md` in the editor to track multi-step execution plans. |
+| **Cuttlehawk: Open Active Scratchpad** | `cuttlehawk.showScratchpad` | Opens `.antigravityMem/recall_scratchpad.md` in the editor to track multi-step execution plans. |
 | **Cuttlehawk: Search Context Summaries** | `cuttlehawk.searchSummaries` | Fast embedded search across all indexed project summaries using `@orama/orama`. |
 | **Cuttlehawk: Show Workspace Structure Tree** | `cuttlehawk.showDirectoryTree` | Generates and displays a clean visual tree of your workspace hierarchy. |
 | **Cuttlehawk: Log Post-Mortem / Error Note** | `cuttlehawk.addPostMortem` | Manually records a post-mortem note or rollback warning for the active context. |
@@ -309,7 +311,7 @@ Configure Cuttlehawk to match your development workflow in VS Code `settings.jso
 
 ### Non-Destructive Workspace & Git Safety Guarantees
 - **100% Read-Only on User Source Code:** All AST parsers, file watchers, and token summarizers only read source code. Cuttlehawk **never writes, reformats, overwrites, or deletes your project files**.
-- **Isolated Storage Boundary:** All internal states, caches, and databases are strictly contained within `.antigravityMem/` (plus `.recall_scratchpad.md` for AI execution plans).
+- **Isolated Storage Boundary:** All internal states, caches, and databases are strictly contained within `.antigravityMem/`.
 - **Read-Only Git Tracking:** The Git integration inspects commit hashes and diff summaries via read-only queries (`git status`, `git log`, `git diffSummary`). It **never executes automated commits, pushes, checkouts, or resets**.
 - **Self-Healing SQLite Recovery:** If the SQLite ledger file is ever damaged (e.g. following an abrupt OS power outage), the engine automatically backs up the file and re-initializes a clean schema without crashing the editor host.
 - **Fail-Safe AST Parsing:** If the Web-Tree-Sitter WASM engine encounters an unhandled language grammar, it automatically falls back to regex-based parsing without raising unhandled rejections.
@@ -403,7 +405,7 @@ Cuttlehawk/
     └── ast/                   # AST Blast Radius, Scratchpad, & Context Injector
         ├── analyzer.ts        # Async dependency graph & blast radius analyzer
         ├── asyncParser.ts     # Worker threads async tree-sitter AST parser
-        ├── scratchpad.ts      # .recall_scratchpad.md plan manager
+        ├── scratchpad.ts      # .antigravityMem/recall_scratchpad.md plan manager
         └── injector.ts        # assembleContext() & Pre-Boot context injection
 ```
 

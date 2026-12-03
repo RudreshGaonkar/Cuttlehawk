@@ -14,7 +14,7 @@ const LEGACY_SYNC_END = '<!-- REMEM_SYNCED_SPEC_END -->';
 /**
  * Spec & Task Sync Engine
  * Discovers spec and progress markdown files, extracts phase checklists,
- * syncs active build state into .recall_scratchpad.md, and locks AI context to the current milestone.
+ * syncs active build state into .antigravityMem/recall_scratchpad.md, and locks AI context to the current milestone.
  */
 export class SpecTaskTracker {
   private workspaceRoot: string;
@@ -56,7 +56,6 @@ export class SpecTaskTracker {
       { regex: /^roadmap.*\.md$/i, priority: 8 },
       { regex: /^tasks?.*\.md$/i, priority: 7 },
       { regex: /^todo.*\.md$/i, priority: 6 },
-      { regex: /^\.recall_scratchpad\.md$/i, priority: 1 }, // Fallback default
     ];
 
     for (const dir of searchDirs) {
@@ -67,7 +66,7 @@ export class SpecTaskTracker {
           if (!entry.isFile()) continue;
 
           const fullPath = path.join(dir, entry.name);
-          if (shouldIgnorePath(fullPath) && entry.name !== '.recall_scratchpad.md') {
+          if (shouldIgnorePath(fullPath)) {
             continue;
           }
 
@@ -83,6 +82,10 @@ export class SpecTaskTracker {
       }
     }
 
+    if (isWorkspacePath(this.workspaceRoot, this.scratchpad.filePath) &&
+        fs.lstatSync(this.scratchpad.filePath, { throwIfNoEntry: false })?.isFile()) {
+      candidateFiles.push({ filePath: this.scratchpad.filePath, priority: 1 });
+    }
     // Sort by priority descending (explicit specs take precedence over scratchpad fallback)
     candidateFiles.sort((a, b) => b.priority - a.priority);
     return candidateFiles.map((c) => c.filePath);
@@ -123,7 +126,7 @@ export class SpecTaskTracker {
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
 
-        // Skip synced section markers when reading .recall_scratchpad.md
+        // Skip synced section markers when reading .antigravityMem/recall_scratchpad.md
         if (line.includes(SYNC_START)) {
           while (i < lines.length && !lines[i].includes(SYNC_END)) {
             i++;
@@ -238,7 +241,7 @@ export class SpecTaskTracker {
   }
 
   /**
-   * Discovers the best spec file, calculates progress, updates .recall_scratchpad.md, and caches the report.
+   * Discovers the best spec file, calculates progress, updates .antigravityMem/recall_scratchpad.md, and caches the report.
    */
   public async syncProgress(showNotification: boolean = false): Promise<SpecFileReport | null> {
     const specFiles = await this.findSpecFiles();
@@ -259,7 +262,7 @@ export class SpecTaskTracker {
 
     this.latestReport = report;
 
-    // Synchronize into .recall_scratchpad.md if the primary spec is an external file
+    // Synchronize into .antigravityMem/recall_scratchpad.md if the primary spec is an external file
     const scratchpadPath = this.scratchpad.filePath;
     const isScratchpadItself = path.resolve(primarySpecPath) === path.resolve(scratchpadPath);
 
@@ -283,7 +286,7 @@ export class SpecTaskTracker {
   }
 
   /**
-   * Injects or updates the demarcated synchronized section in .recall_scratchpad.md without modifying user notes.
+   * Injects or updates the demarcated synchronized section in .antigravityMem/recall_scratchpad.md without modifying user notes.
    */
   private async updateScratchpadSyncedSection(report: SpecFileReport): Promise<void> {
     try {

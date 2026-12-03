@@ -28,7 +28,7 @@ export async function updateAgentInstructions(root: string, zeroFluffMode = fals
       const block = [
         begin,
         '## Cuttlehawk workspace context',
-        'At session start, read `.cuttlehawk_context_feed.md` for the architecture map and `.recall_scratchpad.md` for current work. Use `cuttlehawk_get_context` when available to retrieve relevant code, session state, and recorded errors.',
+        'At session start, read `.antigravityMem/cuttlehawk_context_feed.md` for the architecture map and `.antigravityMem/recall_scratchpad.md` for current work. Resolve both paths from the workspace root. Use `cuttlehawk://context-feed` and `cuttlehawk://scratchpad` when available, or check the legacy root files during an upgrade. Use `cuttlehawk_get_context` for relevant code, session state, and recorded errors.',
         getZeroFluffModeContext(zeroFluffMode) || 'Keep responses concise and report verification results.',
         '## Mandatory execution rules',
         '- **No speculative features.** If project requirements or intent are unclear, ask the user for confirmation before introducing features, files, or design assumptions.',
@@ -42,7 +42,7 @@ export async function updateAgentInstructions(root: string, zeroFluffMode = fals
       const preamble = !existing && relative === '.agents/rules/cuttlehawk.md'
         ? ['---', 'trigger: always_on', '---', ''].join(newline) : '';
       const next = firstBlock >= 0
-        ? existing.slice(0, firstBlock) + block + existing.slice(firstBlock).replace(managedBlock, '').replace(/^(?:\r?\n)+$/, newline)
+        ? existing.slice(0, firstBlock) + block + existing.slice(firstBlock).replace(managedBlock, '')
         : (existing || preamble) + (existing ? newline + newline : '') + block + newline;
       if (!version || next !== existing) {
         const mode = version || legacyVersion ? fs.statSync(source).mode & 0o777 : 0o644;

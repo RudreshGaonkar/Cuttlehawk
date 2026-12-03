@@ -20,7 +20,7 @@ export interface ScratchpadSnapshot {
 export type ScratchpadChangeCallback = (newContent: string) => void;
 
 /**
- * Manages the active workspace scratchpad (.recall_scratchpad.md).
+ * Manages the active workspace scratchpad (.antigravityMem/recall_scratchpad.md).
  */
 type SessionState = Parameters<DatabaseManager['saveSessionState']>[0];
 
@@ -57,17 +57,21 @@ export class ScratchpadManager {
    * Reads the active scratchpad plan.
    */
   public getPlan(): string {
+    this.assertSafePath();
     try {
       return fs.readFileSync(this.scratchpadPath, 'utf8');
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return defaultPlan;
     }
   }
 
   public async getPlanAsync(): Promise<string> {
+    this.assertSafePath();
     try {
       return await fs.promises.readFile(this.scratchpadPath, 'utf8');
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return defaultPlan;
     }
   }
@@ -82,6 +86,7 @@ export class ScratchpadManager {
   }
 
   public async editPlan(edit: (current: string) => string): Promise<number> {
+    this.assertSafePath();
     const { content, timestamp } = await withAsyncFileLock(this.scratchpadPath, async (assertOwner) => {
       const current = fileVersion(this.scratchpadPath) ? await fs.promises.readFile(this.scratchpadPath, 'utf8') : defaultPlan;
       const next = edit(current);
@@ -116,6 +121,7 @@ export class ScratchpadManager {
    * content, modification time) so callers can log or display recovery info.
    */
   public captureSnapshot(): ScratchpadSnapshot {
+    this.assertSafePath();
     const exists = fs.existsSync(this.scratchpadPath);
     let content = '';
     let lastModified: number | null = null;
@@ -149,7 +155,7 @@ export class ScratchpadManager {
    *  • Otherwise the default template is written and the method returns `false`.
    */
   public async restoreState(previousContent?: string): Promise<boolean> {
-    if (!isWorkspacePath(this.workspaceRoot, this.scratchpadPath)) throw new Error('Unsafe scratchpad path.');
+    this.assertSafePath();
     return withAsyncFileLock(this.scratchpadPath, async (assertOwner) => {
       if (fileVersion(this.scratchpadPath)) return true;
       await publishAtomic(this.scratchpadPath, previousContent?.trim() ? previousContent : defaultPlan, assertOwner);
@@ -158,11 +164,10 @@ export class ScratchpadManager {
   }
 
   public async syncSessionState(db: DatabaseManager, activeFilePath?: string): Promise<void> {
-    const snapshot = await withAsyncFileLock(this.scratchpadPath, async (assertOwner) => {
-      if (!fileVersion(this.scratchpadPath)) {
-        await publishAtomic(this.scratchpadPath, defaultPlan, assertOwner);
-        return;
-      }
+    this.assertSafePath();
+    const snapshot = await withAsyncFileLock(this.scratchpadPath, async () => {
+      // MCP must not create a placeholder before the IDE can restore workspaceState.
+      if (!fileVersion(this.scratchpadPath)) return;
       const timestamp = fs.statSync(this.scratchpadPath).mtimeMs;
       const content = await fs.promises.readFile(this.scratchpadPath, 'utf8');
       return { content, timestamp };
@@ -223,6 +228,11 @@ export class ScratchpadManager {
         : current.slice(0, first) + block + current.slice(last + markerEnd.length);
     });
     await db.saveSessionState({ ...state, timestamp });
+  }
+
+  private assertSafePath(): void {
+    if (!isWorkspacePath(this.workspaceRoot, this.scratchpadPath)) throw new Error('Unsafe scratchpad path.');
+    fileVersion(this.scratchpadPath);
   }
 
   public stop(): void {

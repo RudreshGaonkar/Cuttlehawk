@@ -1,5 +1,5 @@
 import * as fs from 'fs';
-import * as path from 'path';
+import { getContextFeedPath } from '../config.js';
 import { isWorkspacePath } from '../core/files.js';
 import { KnowledgeGraphEngine } from './graph.js';
 import { DatabaseManager } from '../database/index.js';
@@ -51,7 +51,7 @@ export class PreBootContextProvider {
 
     const maxFeedCharacters = 6000;
     sections.push(feedContent.trim().slice(0, maxFeedCharacters));
-    if (feedContent.length > maxFeedCharacters) sections.push('See .cuttlehawk_context_feed.md for the full map.');
+    if (feedContent.length > maxFeedCharacters) sections.push('See .antigravityMem/cuttlehawk_context_feed.md for the full map.');
 
     return sections.join('\n');
   }
@@ -141,38 +141,14 @@ export class PreBootContextProvider {
     return `${diffDays}d ago`;
   }
 
-  /**
-   * Loads the current .cuttlehawk_context_feed.md from the isolated workspace root.
-   */
   private async loadContextFeed(): Promise<string> {
-    const feedPath = path.join(this.workspaceRoot, '.cuttlehawk_context_feed.md');
-    const legacyFeedPath = path.join(this.workspaceRoot, '.remem_context_feed.md');
-
+    if (this.graphEngine) return this.graphEngine.getOrGenerateContextFeed(false);
+    const feedPath = getContextFeedPath(this.workspaceRoot);
     if (!isWorkspacePath(this.workspaceRoot, feedPath)) throw new Error('Unsafe context feed path');
-    try {
-      if (fs.existsSync(feedPath)) {
-        const content = await fs.promises.readFile(feedPath, 'utf8');
-        if (content && content.trim().length > 0) {
-          return content;
-        }
-      } else if (fs.existsSync(legacyFeedPath) && isWorkspacePath(this.workspaceRoot, legacyFeedPath)) {
-        const content = await fs.promises.readFile(legacyFeedPath, 'utf8');
-        if (content && content.trim().length > 0) {
-          return content;
-        }
-      }
-    } catch {
-      // Fall through to generation
-    }
-
-    if (this.graphEngine) {
-      const generated = await this.graphEngine.generateCompressedArchitectureMap();
-      if (generated && generated.trim().length > 0) {
-        return generated;
-      }
-    }
-
-    return '# Project Architecture Map not yet generated. Trigger Cuttlehawk Re-index.';
+    const content = await fs.promises.readFile(feedPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    });
+    return content.trim() ? content : '# Project Architecture Map not yet generated. Trigger Cuttlehawk Re-index.';
   }
-
 }

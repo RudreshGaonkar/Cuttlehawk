@@ -24,6 +24,7 @@ test('installer preserves existing rules and MCP settings and installs a working
   assert.ok(rules.startsWith('# Existing rules\r\nKeep this.\r\n'));
   assert.equal(rules.match(/cuttlehawk:begin/g).length, 1);
   assert.match(rules, /ZERO FLUFF MODE ACTIVE/);
+  assert.match(rules, /\.antigravityMem\/recall_scratchpad\.md/);
   assert.match(await fs.readFile(path.join(root, '.vscode/mcp.json'), 'utf8'), /Existing entry/);
   assert.match(await fs.readFile(path.join(root, '.codex/config.toml'), 'utf8'), /model = "example"/);
   assert.match(await fs.readFile(path.join(root, '.claude/skills/cuttlehawk/SKILL.md'), 'utf8'), /name: cuttlehawk-context-engine/);
@@ -135,6 +136,7 @@ test('two MCP processes share searchable code, graph, task progress, and session
     await fs.writeFile(path.join(root, 'consumer.ts'), 'import { exampleEngine } from "./engine.js";\nexport const value = exampleEngine();\n');
     await fs.writeFile(path.join(root, 'spec.md'), '# First milestone\n- [x] Establish baseline\n- [ ] Verify callers\n');
     await fs.writeFile(path.join(root, '.env'), 'CREDENTIAL_CANARY=secret\n');
+    await fs.writeFile(path.join(root, '.recall_scratchpad.md'), '# Retained notes\n');
     const memory = path.join(root, '.antigravityMem');
     await fs.mkdir(memory);
     const ledgerLock = path.join(memory, 'cuttlehawk_ledger.sqlite.lock');
@@ -145,6 +147,7 @@ test('two MCP processes share searchable code, graph, task progress, and session
     const [a, b] = await Promise.all([connect(root), connect(root)]);
     clients.push(a, b);
     assert.equal((await a.listResources()).resources.length, 3);
+    assert.equal(await resource(a, 'scratchpad'), '# Retained notes\n');
 
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.equal(JSON.parse(await fs.readFile(indexLock, 'utf8')).pid, process.pid);
@@ -407,4 +410,79 @@ test('200-file watcher burst preserves MCP responsiveness and exits cleanly on S
   assert.match(stderr, /Starting initial workspace scan/);
   const memory = path.join(root, '.antigravityMem');
   assert.ok((await fs.readdir(memory)).every((name) => !name.endsWith('.lock')));
+});
+
+test('memory migration preserves bytes, mtime, conflicts, tracked files and purge exclusions', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cuttlehawk-memory-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const implementation = path.join(root, 'memory.cjs');
+  await require('esbuild').build({
+    entryPoints: [path.resolve(__dirname, '../src/core/memory.ts')],
+    outfile: implementation,
+    bundle: true,
+    platform: 'node',
+  });
+  const { migrateMemory, sweepMemoryCache, withMemoryLock } = require(implementation);
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q');
+  const legacy = path.join(root, '.recall_scratchpad.md');
+  const memory = path.join(root, '.antigravityMem');
+  const scratchpad = path.join(memory, 'recall_scratchpad.md');
+  const feed = path.join(memory, 'cuttlehawk_context_feed.md');
+  const notes = Buffer.from('# Notes\r\n<!-- cuttlehawk:checkpoint -->\r\nKeep me.\r\n<!-- /cuttlehawk:checkpoint -->\r\n');
+  await fs.writeFile(legacy, notes);
+  git('add', '--', '.recall_scratchpad.md');
+  await fs.utimes(legacy, 1_700_000_000, 1_700_000_000);
+  await fs.writeFile(path.join(root, '.cuttlehawk_context_feed.md'), '# Current legacy feed\n');
+  await fs.writeFile(path.join(root, '.remem_context_feed.md'), '# Older legacy feed\n');
+  const messages = [];
+  await Promise.all(Array.from({ length: 2 }, () => migrateMemory(root, (message) => messages.push(message))));
+  assert.deepEqual(await fs.readFile(scratchpad), notes);
+  assert.equal((await fs.stat(scratchpad)).mtimeMs, (await fs.stat(legacy)).mtimeMs);
+  assert.match(await fs.readFile(feed, 'utf8'), /Current legacy/);
+  assert.equal(await fs.readFile(path.join(memory, '.gitignore'), 'utf8'), '*\n');
+  assert.match(git('check-ignore', '-v', '--', '.antigravityMem/recall_scratchpad.md'), /\.antigravityMem\/\.gitignore/);
+  assert.equal(git('ls-files', '--', '.recall_scratchpad.md').trim(), '.recall_scratchpad.md');
+  await assert.rejects(fs.stat(path.join(root, '.gitignore')), { code: 'ENOENT' });
+
+  await fs.writeFile(scratchpad, '# New checkpoint\n');
+  await fs.writeFile(feed, '# Canonical feed conflict\n');
+  await migrateMemory(root, (message) => messages.push(message));
+  assert.ok(messages.some((message) => message.includes('Memory copies differ') && message.includes(legacy)));
+  assert.deepEqual(await fs.readFile(legacy), notes);
+
+  const preserved = ['recall_scratchpad.conflict.md', 'cuttlehawk_context_feed.md.owner.tmp', 'recall_scratchpad.md.lock'];
+  for (const filename of [...preserved, 'orama_index.json']) await fs.writeFile(path.join(memory, filename), filename);
+  await withMemoryLock(root, () => sweepMemoryCache(root));
+  for (const filename of preserved) assert.equal(await fs.readFile(path.join(memory, filename), 'utf8'), filename);
+  assert.equal(await fs.readFile(scratchpad, 'utf8'), '# New checkpoint\n');
+  assert.match(await fs.readFile(feed, 'utf8'), /Canonical feed conflict/);
+  assert.equal(await fs.readFile(feed + '.migration-conflict', 'utf8'), '# Canonical feed conflict\n');
+  assert.equal(await fs.readFile(path.join(memory, '.gitignore'), 'utf8'), '*\n');
+  await assert.rejects(fs.stat(path.join(memory, 'orama_index.json')), { code: 'ENOENT' });
+});
+
+test('MCP watches canonical memory files excluded from general indexing', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cuttlehawk-memory-watch-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.writeFile(path.join(root, '.gitignore'), '.antigravityMem/\n');
+  await fs.writeFile(path.join(root, '.recall_scratchpad.md'), '# Plan\n- [ ] Original task\n');
+  await fs.writeFile(path.join(root, 'source.ts'), 'export const watcherSymbol = 1;\n');
+  const client = await connect(root);
+  try {
+    const memory = path.join(root, '.antigravityMem');
+    const feed = path.join(memory, 'cuttlehawk_context_feed.md');
+    await eventually(async () => (await fs.readFile(feed, 'utf8').catch(() => '')).includes('watcherSymbol'));
+    assert.match(await resource(client, 'scratchpad'), /Original task/);
+    await fs.writeFile(path.join(memory, 'recall_scratchpad.md'), '# Plan\n- [ ] Canonical watcher task\n');
+    await eventually(async () => {
+      const context = await tool(client, 'cuttlehawk_get_context', {});
+      return context.split('ACTIVE EXECUTION PLAN')[0].includes('Canonical watcher task');
+    });
+    await fs.unlink(feed);
+    await eventually(async () => (await fs.readFile(feed, 'utf8').catch(() => '')).includes('watcherSymbol'));
+    assert.match(await resource(client, 'context-feed'), /watcherSymbol/);
+  } finally {
+    await client.close();
+  }
 });

@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as child_process from 'child_process';
 import * as vscode from 'vscode';
-import { CONFIG } from '../config.js';
+import { CONFIG, getContextFeedPath, getScratchpadPath } from '../config.js';
 
 /**
  * Error thrown when an operation attempts to breach workspace sandboxing.
@@ -46,8 +46,8 @@ export class WorkspaceIsolationManager {
     this._memoryDir = path.join(this._workspaceRoot, CONFIG.MEM_DIR_NAME);
     this._dbPath = path.join(this._memoryDir, CONFIG.DB_FILE_NAME);
     this._vectorIndexPath = path.join(this._memoryDir, CONFIG.VECTOR_INDEX_FILE_NAME);
-    this._contextFeedPath = path.join(this._workspaceRoot, CONFIG.CONTEXT_FEED_FILE_NAME);
-    this._scratchpadPath = path.join(this._workspaceRoot, CONFIG.SCRATCHPAD_FILE_NAME);
+    this._contextFeedPath = getContextFeedPath(this._workspaceRoot);
+    this._scratchpadPath = getScratchpadPath(this._workspaceRoot);
 
     // Ensure scoped storage directory exists
     if (!fs.existsSync(this._memoryDir)) {

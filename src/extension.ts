@@ -30,6 +30,7 @@ import { getLeanRulesContext } from './context/leanRules.js';
 import { getZeroFluffModeContext, getZeroTrustSecurityPersonaContext, resolveZeroFluffMode } from './context/security.js';
 import { installSkillAndMcp } from './mcp/install.js';
 import { isWorkspacePath, withAsyncFileLock } from './core/files.js';
+import { migrateMemory, sweepMemoryCache, withMemoryLock } from './core/memory.js';
 import { drainWithin } from './core/workQueue.js';
 import { AsyncASTParser } from './ast/asyncParser.js';
 
@@ -43,6 +44,7 @@ let gitWatcher: GitStateWatcher | null = null;
 let vaultStorage: VaultStorage | null = null;
 let vaultSession: VaultSessionManager | null = null;
 let astAnalyzer: ASTAnalyzer | null = null;
+let purgingMemory = false;
 let scratchpad: ScratchpadManager | null = null;
 let diffAuditor: LocalDiffAuditor | null = null;
 let taskTracker: SpecTaskTracker | null = null;
@@ -159,11 +161,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   statusBarItem.show();
   context.subscriptions.push(statusBarItem);
 
-  // Initialize the local .antigravityMem directory
-  ensureMemoryDirectory(workspaceRoot);
-
   // Initialize unified DatabaseManager (SQLite + Orama) scoped strictly to workspace
   try {
+    await migrateMemory(workspaceRoot, (message) => outputChannel?.appendLine(message), signal);
     dbManager = new DatabaseManager();
     await dbManager.initialize(workspaceIsolation.workspaceRoot);
     signal.throwIfAborted();
@@ -183,8 +183,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const persistedContent = context.workspaceState.get<string>(SCRATCHPAD_STATE_KEY);
     scratchpad = new ScratchpadManager(workspaceRoot);
     await scratchpad.restoreState(persistedContent);
-    const syncScratchpad = async () => {
+    const syncScratchpad = async (restoreMissing = false) => {
+      if (purgingMemory) return;
       try {
+        if (restoreMissing) await scratchpad?.restoreState();
         if (dbManager?.isReady) await scratchpad?.syncSessionState(dbManager, vscode.window.activeTextEditor?.document.uri.fsPath);
       } catch (error) {
         outputChannel?.appendLine(`[Cuttlehawk] Scratchpad sync failed: ${error}`);
@@ -213,17 +215,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (event.affectsConfiguration('cuttlehawk.ZeroFluffMode') || event.affectsConfiguration('remem.ZeroFluffMode')) syncInstructions();
     }));
 
-    const watchWorkspaceFile = (relative: string) => {
-      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(workspaceFolders[0], relative));
+    const watchWorkspaceFile = (relative: string, base: vscode.WorkspaceFolder | vscode.Uri = workspaceFolders[0]) => {
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(base, relative));
       context.subscriptions.push(watcher);
       return watcher;
     };
-    const scratchpadWatcher = watchWorkspaceFile(CONFIG.SCRATCHPAD_FILE_NAME);
-    context.subscriptions.push(scratchpadWatcher.onDidChange(syncScratchpad), scratchpadWatcher.onDidCreate(syncScratchpad),
-      scratchpadWatcher.onDidDelete(syncScratchpad));
-    const feedWatcher = watchWorkspaceFile(CONFIG.CONTEXT_FEED_FILE_NAME);
+    const memoryFolder = vscode.Uri.file(getMemoryDirPath(workspaceRoot));
+    const scratchpadWatcher = watchWorkspaceFile(CONFIG.SCRATCHPAD_FILE_NAME, memoryFolder);
+    context.subscriptions.push(scratchpadWatcher.onDidChange(() => syncScratchpad()), scratchpadWatcher.onDidCreate(() => syncScratchpad()),
+      scratchpadWatcher.onDidDelete(() => syncScratchpad(true)));
+    const feedWatcher = watchWorkspaceFile(CONFIG.CONTEXT_FEED_FILE_NAME, memoryFolder);
     context.subscriptions.push(feedWatcher.onDidDelete(() => {
-      if (dbManager?.isReady) graphEngine?.updateContextFeedSilently().catch((error) => outputChannel?.appendLine(String(error)));
+      if (!purgingMemory && dbManager?.isReady) graphEngine?.updateContextFeedSilently().catch((error) => outputChannel?.appendLine(String(error)));
     }));
     for (const file of AGENT_INSTRUCTION_FILES) {
       const watcher = watchWorkspaceFile(file);
@@ -270,9 +273,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     // ── Periodically persist scratchpad to workspaceState (no cross-window bleed)
     const scratchpadPersistTimer = setInterval(() => {
-      if (scratchpad) {
+      if (!purgingMemory && scratchpad) {
         void scratchpad.getPlanAsync().then(async (content) => {
-          if (!signal.aborted) await context.workspaceState.update(SCRATCHPAD_STATE_KEY, content);
+          if (!signal.aborted && !purgingMemory) await context.workspaceState.update(SCRATCHPAD_STATE_KEY, content);
         })
           .catch((error) => outputChannel?.appendLine(String(error)));
       }
@@ -475,21 +478,6 @@ async function handleToggleSyncCommand(): Promise<void> {
   }
 }
 
-// ─── Utility ──────────────────────────────────────────────────────────────────
-
-/**
- * Ensures the hidden .antigravityMem folder exists in the project root.
- */
-function ensureMemoryDirectory(workspaceRoot: string): void {
-  const memDir = getMemoryDirPath(workspaceRoot);
-  if (!fs.existsSync(memDir)) {
-    fs.mkdirSync(memDir, { recursive: true });
-    outputChannel?.appendLine(`[Cuttlehawk] Created local memory directory at: ${memDir}`);
-  } else {
-    outputChannel?.appendLine(`[Cuttlehawk] Located existing memory directory at: ${memDir}`);
-  }
-}
-
 // ─── Command handlers ──────────────────────────────────────────────────────────
 
 /**
@@ -608,7 +596,7 @@ async function handleReviewDiffCommand(): Promise<void> {
 }
 
 /**
- * Manually synchronizes spec checklists and phase progress into .recall_scratchpad.md.
+ * Manually synchronizes spec checklists and phase progress into .antigravityMem/recall_scratchpad.md.
  */
 async function handleSyncTaskProgressCommand(): Promise<void> {
   if (!taskTracker) {
@@ -625,7 +613,7 @@ async function handleSyncTaskProgressCommand(): Promise<void> {
 }
 
 /**
- * Scans workspace files for tech debt and TODO shortcuts and records them in .recall_scratchpad.md.
+ * Scans workspace files for tech debt and TODO shortcuts and records them in .antigravityMem/recall_scratchpad.md.
  */
 async function handleLogDebtCommand(): Promise<void> {
   if (!techDebtLedger || !scratchpad) {
@@ -653,7 +641,7 @@ async function handleLogDebtCommand(): Promise<void> {
       }
 
       vscode.window.showInformationMessage(
-        `Cuttlehawk: Collected ${result.totalItems} tech debt item(s) into .recall_scratchpad.md.`
+        `Cuttlehawk: Collected ${result.totalItems} tech debt item(s) into .antigravityMem/recall_scratchpad.md.`
       );
     }
   );
@@ -856,7 +844,7 @@ async function handleSearchCommand(): Promise<void> {
 }
 
 /**
- * Opens or creates the active scratchpad (.recall_scratchpad.md).
+ * Opens or creates the active scratchpad (.antigravityMem/recall_scratchpad.md).
  */
 async function openOrCreateScratchpad(): Promise<void> {
   if (!scratchpad) {
@@ -918,26 +906,31 @@ async function purgeMemory(workspaceRoot: string, context: vscode.ExtensionConte
     const ledgerFile = path.join(memDir, CONFIG.DB_FILE_NAME);
     const vectorFile = path.join(memDir, CONFIG.VECTOR_INDEX_FILE_NAME);
 
-    // Preserve the lock files while removing the corresponding snapshots.
-    await withAsyncFileLock(vectorFile, async (assertVectorOwner) => {
-      await withAsyncFileLock(ledgerFile, async (assertLedgerOwner) => {
-        await assertVectorOwner();
-        await assertLedgerOwner();
-        for (const filename of fs.readdirSync(memDir)) {
-          if (filename.endsWith('.lock') || filename === 'files') continue;
-          fs.rmSync(path.join(memDir, filename), { recursive: true, force: true });
-        }
-      });
-    });
-    vaultStorage = new VaultStorage(workspaceRoot);
-    vaultSession = new VaultSessionManager(context.secrets, workspaceRoot, outputChannel);
-    pipeline.setVault(vaultStorage, vaultSession);
-    await context.workspaceState.update(SCRATCHPAD_STATE_KEY, undefined);
-    await scratchpad?.clearPlan();
-    // Reload or recreate the relational schema before consumers read it.
-    await database.sqlite.verifyAndRepairSchema();
-    await indexWorkspace(workspaceRoot, database, pipeline, outputChannel, traceabilityTracker || undefined, shutdown?.signal);
-    await graphEngine?.updateContextFeedSilently();
+    if (purgingMemory) return;
+    purgingMemory = true;
+    try {
+      await withMemoryLock(workspaceRoot, async (assertMemoryOwner) => {
+        await withAsyncFileLock(vectorFile, async (assertVectorOwner) => {
+          await withAsyncFileLock(ledgerFile, async (assertLedgerOwner) => {
+            await assertMemoryOwner();
+            await assertVectorOwner();
+            await assertLedgerOwner();
+            sweepMemoryCache(workspaceRoot);
+          });
+        });
+        vaultStorage = new VaultStorage(workspaceRoot);
+        vaultSession = new VaultSessionManager(context.secrets, workspaceRoot, outputChannel);
+        pipeline?.setVault(vaultStorage, vaultSession);
+        await context.workspaceState.update(SCRATCHPAD_STATE_KEY, undefined);
+        await scratchpad?.clearPlan();
+        await database.sqlite.verifyAndRepairSchema();
+        await graphEngine?.updateContextFeedSilently();
+      }, shutdown?.signal);
+      await indexWorkspace(workspaceRoot, database, pipeline, outputChannel, traceabilityTracker || undefined, shutdown?.signal);
+      await graphEngine?.updateContextFeedSilently();
+    } finally {
+      purgingMemory = false;
+    }
 
     vscode.window.showInformationMessage('Cuttlehawk: Local memory directory and databases purged and reset.');
     outputChannel?.appendLine(`[Cuttlehawk] Local memory and databases purged and reset.`);

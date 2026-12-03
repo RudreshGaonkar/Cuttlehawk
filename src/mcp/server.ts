@@ -11,8 +11,9 @@ import { AsyncASTParser } from '../ast/asyncParser.js';
 import { ASTAnalyzer } from '../ast/analyzer.js';
 import { assembleContext } from '../ast/injector.js';
 import { ScratchpadManager } from '../ast/scratchpad.js';
-import { CONFIG, shouldIgnorePath } from '../config.js';
+import { getContextFeedPath, shouldIgnorePath } from '../config.js';
 import { drainWithin, WorkspaceWorkQueue } from '../core/workQueue.js';
+import { migrateMemory, withMemoryLock } from '../core/memory.js';
 import { isWorkspacePath } from '../core/files.js';
 import { SecretShield } from '../core/ignore.js';
 import { KnowledgeGraphEngine } from '../context/graph.js';
@@ -48,6 +49,7 @@ async function serve(root: string, zeroFluffMode: boolean): Promise<void> {
   process.once('SIGINT', stopBoot);
   process.once('SIGTERM', stopBoot);
   try {
+    await migrateMemory(root, log.appendLine, shutdown.signal);
     await db.initialize(root);
     shutdown.signal.throwIfAborted();
   } catch (error) {
@@ -81,7 +83,7 @@ async function serve(root: string, zeroFluffMode: boolean): Promise<void> {
   }
 
   async function syncSession(): Promise<void> {
-    await scratchpad.syncSessionState(db);
+    await withMemoryLock(root, () => scratchpad.syncSessionState(db), shutdown.signal);
   }
 
   function zeroFluffEnabled(): boolean {
@@ -101,17 +103,17 @@ async function serve(root: string, zeroFluffMode: boolean): Promise<void> {
     catch (error) { console.error('[Cuttlehawk] Could not sync workspace instructions:', error); }
   }
 
-  const agentsPath = path.join(root, 'AGENTS.md');
-  if (!fs.existsSync(agentsPath) || (fs.existsSync(agentsPath) && fs.readFileSync(agentsPath, 'utf8').includes('remem:begin'))) {
-    await syncInstructions();
-  }
+  await syncInstructions();
+  const feedPath = getContextFeedPath(root);
   const fileWatcher = watch(root, {
     ignoreInitial: true,
     followSymlinks: false,
-    ignored: (file, stat) => file !== scratchpad.filePath &&
-      path.basename(file) !== CONFIG.CONTEXT_FEED_FILE_NAME &&
-      path.basename(file) !== CONFIG.LEGACY_CONTEXT_FEED_FILE_NAME &&
-      (!isWorkspacePath(root, file) || shouldIgnorePath(file + (stat?.isDirectory() ? path.sep : ''))),
+    ignored: (file, stat) => !isWorkspacePath(root, file) || shouldIgnorePath(file + (stat?.isDirectory() ? path.sep : '')),
+    awaitWriteFinish: { stabilityThreshold: 250, pollInterval: 50 },
+  });
+  const memoryWatcher = watch([scratchpad.filePath, feedPath], {
+    ignoreInitial: true,
+    followSymlinks: false,
     awaitWriteFinish: { stabilityThreshold: 250, pollInterval: 50 },
   });
   const rebuild = db.vector.needsRebuild;
@@ -138,9 +140,7 @@ async function serve(root: string, zeroFluffMode: boolean): Promise<void> {
       report('Event capacity exceeded, rescanning the workspace');
       await indexWorkspace(root, db, pipeline, log, tracker, signal);
     }
-    const changed = files.filter((file) => file !== scratchpad.filePath &&
-      file !== path.join(root, CONFIG.CONTEXT_FEED_FILE_NAME) &&
-      file !== path.join(root, CONFIG.LEGACY_CONTEXT_FEED_FILE_NAME));
+    const changed = files.filter((file) => file !== scratchpad.filePath && file !== feedPath);
     for (let offset = 0; offset < changed.length; offset += 16) {
       signal.throwIfAborted();
       await Promise.all(changed.slice(offset, offset + 16).map((file) =>
@@ -149,15 +149,18 @@ async function serve(root: string, zeroFluffMode: boolean): Promise<void> {
     signal.throwIfAborted();
     if (changed.some((file) => path.extname(file).toLowerCase() === '.md')) await tasks.syncProgress();
     if (files.includes(scratchpad.filePath) || changed.length) await syncSession();
-    if (changed.length || files.includes(path.join(root, CONFIG.CONTEXT_FEED_FILE_NAME)) || files.includes(path.join(root, CONFIG.LEGACY_CONTEXT_FEED_FILE_NAME))) {
+    if (changed.length || (files.includes(feedPath) && !fs.existsSync(feedPath))) {
       await graph.updateContextFeedSilently(signal);
     }
   }, report);
   fileWatcher.on('error', report);
   fileWatcher.on('all', (event, file) => {
-    if (!['add', 'change', 'unlink'].includes(event)) return;
-    if ((path.basename(file) === CONFIG.CONTEXT_FEED_FILE_NAME || path.basename(file) === CONFIG.LEGACY_CONTEXT_FEED_FILE_NAME) && event !== 'unlink') return;
-    queue.add(file);
+    if (['add', 'change', 'unlink'].includes(event)) queue.add(file);
+  });
+  memoryWatcher.on('error', report);
+  memoryWatcher.on('all', (event, file) => {
+    if ((file === scratchpad.filePath && ['add', 'change', 'unlink'].includes(event)) ||
+        (file === feedPath && event === 'unlink')) queue.add(file);
   });
 
   const server = new McpServer({ name: 'cuttlehawk', version: CUTTLEHAWK_VERSION });
@@ -232,7 +235,8 @@ async function serve(root: string, zeroFluffMode: boolean): Promise<void> {
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async ({ file, ...state }) => {
-    await scratchpad.saveCheckpoint(db, { ...state, activeFilePath: file ? resolveFile(file) : undefined });
+    const activeFilePath = file ? resolveFile(file) : undefined;
+    await withMemoryLock(root, () => scratchpad.saveCheckpoint(db, { ...state, activeFilePath }), shutdown.signal);
     return toolText('Session checkpoint saved.');
   });
 
@@ -253,7 +257,7 @@ async function serve(root: string, zeroFluffMode: boolean): Promise<void> {
     stopping ??= Promise.resolve().then(async () => {
       shutdown.abort();
       scratchpad.stop();
-      const watcherClosed = fileWatcher.close();
+      const watcherClosed = Promise.allSettled([fileWatcher.close(), memoryWatcher.close()]);
       const queued = queue.stop();
       process.stdin.pause();
       AsyncASTParser.disposeShared();

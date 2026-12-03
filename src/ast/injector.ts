@@ -67,7 +67,7 @@ export class LRUContextManager {
  * 1. Zero-Trust AppSec Engineer Persona (Pre-generation OWASP Top 10 defense)
  * 2. Lean Engine Decision Hierarchy
  * 3. Active build phase & spec checklist
- * 4. Active execution plan from .recall_scratchpad.md
+ * 4. Active execution plan from .antigravityMem/recall_scratchpad.md
  * 5. Active file summary
  * 6. Most relevant AST chunks (web-tree-sitter functions, classes, interfaces)
  * 7. Ripple Effect Warning from SQLite Lean Traceability Ledger
@@ -140,7 +140,7 @@ export async function assembleContext(
   // 4. Active Scratchpad Plan
   const plan = (await scratchpad.getPlanAsync()).trim().slice(0, 2400);
   if (plan) {
-    sections.push(`\n## 🎯 ACTIVE EXECUTION PLAN (.recall_scratchpad.md)\n${plan}`);
+    sections.push(`\n## 🎯 ACTIVE EXECUTION PLAN (.antigravityMem/recall_scratchpad.md)\n${plan}`);
   }
 
   // 5. Active File Summary & Relevant AST Chunks
